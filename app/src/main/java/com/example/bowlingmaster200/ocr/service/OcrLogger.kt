@@ -7,19 +7,18 @@ import android.util.Log
 import com.example.bowlingmaster200.BuildConfig
 import com.example.bowlingmaster200.ocr.analyzer.ScoreSheetAnalysisResult
 import com.example.bowlingmaster200.ocr.image.OcrInputBitmapPipeline
+import com.example.bowlingmaster200.ocr.layout.OcrBboxCell
+import com.example.bowlingmaster200.ocr.layout.OcrBboxCellExtractor
+import com.example.bowlingmaster200.ocr.layout.ScoreSheetRegion
+import com.example.bowlingmaster200.ocr.layout.ScoreSheetRegionClassifier
 import com.example.bowlingmaster200.ocr.pipeline.OcrResult
+import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 
 internal object OcrLogger {
 
     private const val TAG = "BowlingOCR"
     private const val MAX_LOG_CHUNK = 3500
-
-    /** 調査用: 投球結果欄の推定 Y 上限（OCR 画像高さに対する比率）。 */
-    private const val BOWLING_RESULT_Y_MAX_RATIO = 0.55f
-
-    /** 調査用: 累計スコア欄の推定 Y 下限（OCR 画像高さに対する比率）。 */
-    private const val CUMULATIVE_SCORE_Y_MIN_RATIO = 0.45f
 
     private const val BBOX_DISTRIBUTION_Y_BINS = 10
 
@@ -214,11 +213,18 @@ internal object OcrLogger {
         if (!BuildConfig.DEBUG) return
         if (ocrWidth <= 0 || ocrHeight <= 0) {
             Log.d(TAG, "[ML Kit bbox distribution] skipped invalid ocrSize=${ocrWidth}x$ocrHeight")
+            logMlKitElementHierarchy(
+                visionText = visionText,
+                ocrWidth = ocrWidth,
+                ocrHeight = ocrHeight,
+            )
             return
         }
 
-        val bowlingResultYMaxPx = (ocrHeight * BOWLING_RESULT_Y_MAX_RATIO).toInt()
-        val cumulativeScoreYMinPx = (ocrHeight * CUMULATIVE_SCORE_Y_MIN_RATIO).toInt()
+        val bowlingResultYMaxPx =
+            (ocrHeight * ScoreSheetRegionClassifier.BOWLING_RESULT_Y_MAX_RATIO).toInt()
+        val cumulativeScoreYMinPx =
+            (ocrHeight * ScoreSheetRegionClassifier.CUMULATIVE_SCORE_Y_MIN_RATIO).toInt()
         val blocks = visionText.textBlocks
 
         Log.d(
@@ -228,11 +234,11 @@ internal object OcrLogger {
                 appendLine("  referenceRegions (investigation estimate, normalized Y):")
                 appendLine(
                     "    bowling_result: y=0..$bowlingResultYMaxPx " +
-                        "(0.0..${"%.3f".format(BOWLING_RESULT_Y_MAX_RATIO)})",
+                        "(0.0..${"%.3f".format(ScoreSheetRegionClassifier.BOWLING_RESULT_Y_MAX_RATIO)})",
                 )
                 appendLine(
                     "    cumulative_score: y=$cumulativeScoreYMinPx..$ocrHeight " +
-                        "(${"%.3f".format(CUMULATIVE_SCORE_Y_MIN_RATIO)}..1.0)",
+                        "(${"%.3f".format(ScoreSheetRegionClassifier.CUMULATIVE_SCORE_Y_MIN_RATIO)}..1.0)",
                 )
                 appendLine(
                     "    overlap_band: y=$cumulativeScoreYMinPx..$bowlingResultYMaxPx " +
@@ -242,10 +248,10 @@ internal object OcrLogger {
         )
 
         val regionCounts = mutableMapOf(
-            "bowling_result" to 0,
-            "cumulative_score" to 0,
-            "overlap_band" to 0,
-            "outside_ocr" to 0,
+            ScoreSheetRegion.BOWLING_RESULT.logKey to 0,
+            ScoreSheetRegion.CUMULATIVE_SCORE.logKey to 0,
+            ScoreSheetRegion.OVERLAP_BAND.logKey to 0,
+            ScoreSheetRegion.OUTSIDE_OCR.logKey to 0,
             "no_bbox" to 0,
         )
         val yBinCounts = IntArray(BBOX_DISTRIBUTION_Y_BINS) { 0 }
@@ -267,8 +273,8 @@ internal object OcrLogger {
             val height = bbox.height()
             val normCx = cx.toFloat() / ocrWidth
             val normCy = cy.toFloat() / ocrHeight
-            val region = classifyBboxRegion(cy, bowlingResultYMaxPx, cumulativeScoreYMinPx, ocrHeight)
-            regionCounts[region] = regionCounts.getValue(region) + 1
+            val region = ScoreSheetRegionClassifier.classify(cy, ocrHeight)
+            regionCounts[region.logKey] = regionCounts.getValue(region.logKey) + 1
 
             val binIndex = ((normCy * BBOX_DISTRIBUTION_Y_BINS).toInt())
                 .coerceIn(0, BBOX_DISTRIBUTION_Y_BINS - 1)
@@ -280,7 +286,7 @@ internal object OcrLogger {
                     "text=\"${block.text}\" " +
                     "center=($cx,$cy) size=${width}x$height " +
                     "normCenter=(${"%.3f".format(normCx)},${"%.3f".format(normCy)}) " +
-                    "bbox=$bbox region=$region contentHint=${bboxContentHint(block.text)}",
+                    "bbox=$bbox region=${region.logKey} contentHint=${bboxContentHint(block.text)}",
             )
         }
 
@@ -300,6 +306,82 @@ internal object OcrLogger {
                 }
             },
         )
+
+        logMlKitElementHierarchy(
+            visionText = visionText,
+            ocrWidth = ocrWidth,
+            ocrHeight = ocrHeight,
+        )
+    }
+
+    /**
+     * 調査用: ML Kit block → line → element 階層と各 element の bbox 詳細。
+     * OCR ロジックには使用しない。
+     */
+    fun logMlKitElementHierarchy(
+        visionText: Text,
+        ocrWidth: Int,
+        ocrHeight: Int,
+    ) {
+        if (!BuildConfig.DEBUG) return
+
+        val blocks = visionText.textBlocks
+        val blockCount = blocks.size
+        var elementCount = 0
+        blocks.forEach { block ->
+            block.lines.forEach { line ->
+                elementCount += line.elements.size
+            }
+        }
+
+        Log.d(
+            TAG,
+            "[ML Kit element hierarchy] ocrSize=${ocrWidth}x$ocrHeight " +
+                "blockCount=$blockCount elementCount=$elementCount",
+        )
+
+        if (ocrWidth <= 0 || ocrHeight <= 0) {
+            Log.d(
+                TAG,
+                "[ML Kit element hierarchy] skipped bbox metrics: invalid ocrSize",
+            )
+        }
+
+        blocks.forEachIndexed { blockIndex, block ->
+            val blockPath = "block[$blockIndex/$blockCount]"
+            logMlKitHierarchyNode(
+                prefix = "[ML Kit element hierarchy] $blockPath",
+                text = block.text,
+                bbox = block.boundingBox,
+                ocrWidth = ocrWidth,
+                ocrHeight = ocrHeight,
+            )
+
+            val lineCount = block.lines.size
+            block.lines.forEachIndexed { lineIndex, line ->
+                val linePath = "$blockPath.line[$lineIndex/$lineCount]"
+                logMlKitHierarchyNode(
+                    prefix = "[ML Kit element hierarchy] $linePath",
+                    text = line.text,
+                    bbox = line.boundingBox,
+                    ocrWidth = ocrWidth,
+                    ocrHeight = ocrHeight,
+                )
+
+                val elementCountInLine = line.elements.size
+                line.elements.forEachIndexed { elementIndex, element ->
+                    val elementPath =
+                        "$linePath.element[$elementIndex/$elementCountInLine]"
+                    logMlKitHierarchyNode(
+                        prefix = "[ML Kit element hierarchy] $elementPath",
+                        text = element.text,
+                        bbox = element.boundingBox,
+                        ocrWidth = ocrWidth,
+                        ocrHeight = ocrHeight,
+                    )
+                }
+            }
+        }
     }
 
     fun logMlKitSortedLines(lines: List<Text.Line>) {
@@ -361,6 +443,167 @@ internal object OcrLogger {
                     "afterTrim≈${ocr.width()}x${ocr.height() - debugInfo.trimBottomPx}")
             },
         )
+    }
+
+    /**
+     * 調査用: InputImage 生成パイプライン各段階の Bitmap サイズ。
+     * OCR ロジックには使用しない。
+     */
+    fun logOcrInputImageBitmapStages(
+        decodedWidth: Int,
+        decodedHeight: Int,
+        rotationDegrees: Int,
+        debugInfo: OcrInputBitmapPipeline.DebugInfo,
+        mlKitBitmapWidth: Int,
+        mlKitBitmapHeight: Int,
+    ) {
+        if (!BuildConfig.DEBUG) return
+        Log.d(
+            TAG,
+            buildString {
+                appendLine("[OCR input bitmap stages]")
+                appendLine("  decoded=${decodedWidth}x$decodedHeight rotationDegrees=$rotationDegrees")
+                appendLine(
+                    "  afterRotation=${debugInfo.orientedWidth}x${debugInfo.orientedHeight}",
+                )
+                appendLine(
+                    "  afterCrop=${debugInfo.croppedWidth}x${debugInfo.croppedHeight} " +
+                        "ocrRect=${debugInfo.ocrRect}",
+                )
+                appendLine(
+                    "  afterTrim=${debugInfo.trimmedWidth}x${debugInfo.trimmedHeight} " +
+                        "trimBottomPx=${debugInfo.trimBottomPx}",
+                )
+                appendLine(
+                    "  beforeMlKit=${mlKitBitmapWidth}x$mlKitBitmapHeight " +
+                        "(1280px normalized)",
+                )
+            },
+        )
+    }
+
+    /**
+     * 調査用: TextRecognizer.process() に渡す InputImage の属性。
+     * OCR ロジックには使用しない。
+     */
+    fun logMlKitProcessInput(inputImage: InputImage) {
+        if (!BuildConfig.DEBUG) return
+        Log.d(
+            TAG,
+            "[ML Kit process input] width=${inputImage.width} " +
+                "height=${inputImage.height} " +
+                "rotationDegrees=${inputImage.rotationDegrees}",
+        )
+    }
+
+    /**
+     * 調査用: ML Kit 認識結果の構造件数・Element 外接矩形・画像に対する認識領域割合。
+     * OCR ロジックには使用しない。
+     */
+    fun logMlKitRecognitionSurvey(
+        visionText: Text,
+        ocrWidth: Int,
+        ocrHeight: Int,
+    ) {
+        if (!BuildConfig.DEBUG) return
+
+        val blocks = visionText.textBlocks
+        val blockCount = blocks.size
+        var lineCount = 0
+        var elementCount = 0
+        var elementsWithBbox = 0
+        var minX = Int.MAX_VALUE
+        var minY = Int.MAX_VALUE
+        var maxX = Int.MIN_VALUE
+        var maxY = Int.MIN_VALUE
+
+        blocks.forEach { block ->
+            lineCount += block.lines.size
+            block.lines.forEach { line ->
+                elementCount += line.elements.size
+                line.elements.forEach { element ->
+                    val bbox = element.boundingBox ?: return@forEach
+                    elementsWithBbox++
+                    minX = minOf(minX, bbox.left)
+                    minY = minOf(minY, bbox.top)
+                    maxX = maxOf(maxX, bbox.right)
+                    maxY = maxOf(maxY, bbox.bottom)
+                }
+            }
+        }
+
+        Log.d(
+            TAG,
+            buildString {
+                appendLine("[ML Kit recognition survey] ocrSize=${ocrWidth}x$ocrHeight")
+                appendLine("  structureCounts blockCount=$blockCount lineCount=$lineCount elementCount=$elementCount")
+                appendLine("  elementsWithBbox=$elementsWithBbox")
+                if (elementsWithBbox == 0) {
+                    appendLine("  elementEnvelope=(none)")
+                    appendLine("  recognitionAreaRatio width=0.0 height=0.0")
+                } else {
+                    val envelopeWidth = maxX - minX
+                    val envelopeHeight = maxY - minY
+                    val widthRatio = if (ocrWidth > 0) envelopeWidth.toFloat() / ocrWidth else 0f
+                    val heightRatio = if (ocrHeight > 0) envelopeHeight.toFloat() / ocrHeight else 0f
+                    appendLine(
+                        "  elementEnvelope minX=$minX minY=$minY maxX=$maxX maxY=$maxY " +
+                            "size=${envelopeWidth}x$envelopeHeight",
+                    )
+                    appendLine(
+                        "  recognitionAreaRatio " +
+                            "width=${"%.3f".format(widthRatio)} " +
+                            "height=${"%.3f".format(heightRatio)} " +
+                            "(${"%.1f".format(widthRatio * 100)}% x ${"%.1f".format(heightRatio * 100)}%)",
+                    )
+                }
+            },
+        )
+
+        logOcrBboxCells(
+            cells = OcrBboxCellExtractor.extract(
+                visionText = visionText,
+                ocrWidth = ocrWidth,
+                ocrHeight = ocrHeight,
+            ),
+            ocrWidth = ocrWidth,
+            ocrHeight = ocrHeight,
+        )
+    }
+
+    /**
+     * 調査用: [OcrBboxCellExtractor] が flatten したセル一覧。
+     * OCR ロジックには使用しない。
+     */
+    fun logOcrBboxCells(
+        cells: List<OcrBboxCell>,
+        ocrWidth: Int,
+        ocrHeight: Int,
+    ) {
+        if (!BuildConfig.DEBUG) return
+        val elementCount = cells.count { it.source == OcrBboxCell.Source.ELEMENT }
+        val lineCount = cells.count { it.source == OcrBboxCell.Source.LINE }
+        Log.d(
+            TAG,
+            "[OCR bbox cells] ocrSize=${ocrWidth}x$ocrHeight " +
+                "cellCount=${cells.size} elementSource=$elementCount lineSource=$lineCount",
+        )
+        if (cells.isEmpty()) {
+            Log.d(TAG, "[OCR bbox cells] (empty)")
+            return
+        }
+        logIndexedItems(
+            header = "[OCR bbox cells]",
+            count = cells.size,
+        ) { index, total ->
+            val cell = cells[index]
+            val cx = (cell.bbox.left + cell.bbox.right) / 2
+            val cy = (cell.bbox.top + cell.bbox.bottom) / 2
+            "[$index/$total] text=\"${cell.text}\" source=${cell.source} region=${cell.region.logKey} " +
+                "center=($cx,$cy) " +
+                "normCenter=(${"%.3f".format(cell.normCenterX)},${"%.3f".format(cell.normCenterY)}) " +
+                "bbox=${cell.bbox}"
+        }
     }
 
     fun logSnapshotSaved(context: Context, bitmap: Bitmap) {
@@ -666,18 +909,44 @@ internal object OcrLogger {
         }
     }
 
-    private fun classifyBboxRegion(
-        centerY: Int,
-        bowlingResultYMaxPx: Int,
-        cumulativeScoreYMinPx: Int,
+    private fun logMlKitHierarchyNode(
+        prefix: String,
+        text: String,
+        bbox: Rect?,
+        ocrWidth: Int,
+        ocrHeight: Int,
+    ) {
+        val metrics = formatBboxMetrics(bbox, ocrWidth, ocrHeight)
+        Log.d(
+            TAG,
+            "$prefix text=\"$text\" $metrics bbox=$bbox",
+        )
+    }
+
+    private fun formatBboxMetrics(
+        bbox: Rect?,
+        ocrWidth: Int,
         ocrHeight: Int,
     ): String {
-        if (centerY < 0 || centerY > ocrHeight) return "outside_ocr"
-        return when {
-            centerY <= bowlingResultYMaxPx && centerY >= cumulativeScoreYMinPx -> "overlap_band"
-            centerY <= bowlingResultYMaxPx -> "bowling_result"
-            centerY >= cumulativeScoreYMinPx -> "cumulative_score"
-            else -> "outside_ocr"
+        if (bbox == null) {
+            return "center=(null,null) size=(null)x(null) normCenter=(null,null)"
+        }
+        val cx = (bbox.left + bbox.right) / 2
+        val cy = (bbox.top + bbox.bottom) / 2
+        val width = bbox.width()
+        val height = bbox.height()
+        val normCx = if (ocrWidth > 0) cx.toFloat() / ocrWidth else null
+        val normCy = if (ocrHeight > 0) cy.toFloat() / ocrHeight else null
+        return buildString {
+            append("center=($cx,$cy) ")
+            append("size=${width}x$height ")
+            append(
+                "normCenter=(${
+                    normCx?.let { "%.3f".format(it) } ?: "null"
+                },${
+                    normCy?.let { "%.3f".format(it) } ?: "null"
+                })",
+            )
         }
     }
 

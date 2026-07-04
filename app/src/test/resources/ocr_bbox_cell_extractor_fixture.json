@@ -1,0 +1,45 @@
+{
+  "description": "Step1 fixture derived from ML Kit bowling score sheet recognition (1280x400 OCR image).",
+  "ocrWidth": 1280,
+  "ocrHeight": 400,
+  "blocks": [
+    {
+      "lines": [
+        {
+          "text": "7",
+          "bbox": { "left": 98, "top": 72, "right": 118, "bottom": 96 },
+          "elements": [
+            { "text": "7", "bbox": { "left": 98, "top": 72, "right": 118, "bottom": 96 } }
+          ]
+        },
+        {
+          "text": "2",
+          "bbox": { "left": 130, "top": 72, "right": 148, "bottom": 96 },
+          "elements": [
+            { "text": "2", "bbox": { "left": 130, "top": 72, "right": 148, "bottom": 96 } }
+          ]
+        }
+      ]
+    },
+    {
+      "lines": [
+        {
+          "text": "26",
+          "bbox": { "left": 220, "top": 310, "right": 252, "bottom": 334 },
+          "elements": []
+        }
+      ]
+    },
+    {
+      "lines": [
+        {
+          "text": "44",
+          "bbox": { "left": 340, "top": 310, "right": 372, "bottom": 334 },
+          "elements": []
+        }
+      ]
+    }
+  ],
+  "expectedCellCount": 4,
+  "expectedSources": ["ELEMENT", "ELEMENT", "LINE", "LINE"]
+}

@@ -58,6 +58,14 @@ internal object OcrInputImageConverter {
             val prepared = OcrInputBitmapPipeline.prepareFromOrientedBitmap(oriented)
                 ?: error("OCR bitmap preparation failed")
             val forOcr = prepared.bitmap
+            OcrLogger.logOcrInputImageBitmapStages(
+                decodedWidth = decoded.width,
+                decodedHeight = decoded.height,
+                rotationDegrees = rotationDegrees,
+                debugInfo = prepared.debugInfo,
+                mlKitBitmapWidth = forOcr.width,
+                mlKitBitmapHeight = forOcr.height,
+            )
             OcrLogger.logOcrRegionDetail(
                 debugInfo = prepared.debugInfo,
                 outputWidth = forOcr.width,

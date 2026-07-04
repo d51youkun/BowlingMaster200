@@ -30,6 +30,7 @@ class MlKitOcrService(
         return try {
             OcrLogger.d("MlKitOcrService.recognize source=${input.metadata.sourceLabel}")
             val inputImage = OcrInputImageConverter.toInputImage(context, input)
+            OcrLogger.logMlKitProcessInput(inputImage)
             val visionText = recognizeText(inputImage)
             toOcrResult(input, visionText, inputImage).also { OcrLogger.logOcrResult(it) }
         } catch (error: Exception) {
@@ -58,6 +59,11 @@ class MlKitOcrService(
     }
 
     private fun toOcrResult(input: OcrInput, visionText: Text, inputImage: InputImage): OcrResult {
+        OcrLogger.logMlKitRecognitionSurvey(
+            visionText = visionText,
+            ocrWidth = inputImage.width,
+            ocrHeight = inputImage.height,
+        )
         OcrLogger.logMlKitVisionText(visionText.text)
         OcrLogger.logMlKitTextStructure(visionText)
         OcrLogger.logMlKitBboxRegionDistribution(

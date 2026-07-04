@@ -3,8 +3,9 @@ package com.example.bowlingmaster200.ui.camera
 import android.graphics.ImageFormat
 import android.util.Log
 import androidx.camera.core.ImageAnalysis
-import com.example.bowlingmaster200.BuildConfig
 import androidx.camera.core.ImageProxy
+import androidx.camera.view.transform.ImageProxyTransformFactory
+import com.example.bowlingmaster200.BuildConfig
 import com.example.bowlingmaster200.ocr.image.CaptureGuideFrame
 import kotlin.math.abs
 
@@ -97,12 +98,16 @@ object CaptureAutoShutterEvaluator {
 
 class CaptureAutoShutterAnalyzer(
     private val onStateChanged: (CaptureAutoShutterState) -> Unit,
+    private val onDebugOverlayUpdated: ((OcrPreviewOverlayUpdate) -> Unit)? = null,
 ) : ImageAnalysis.Analyzer {
 
     private var lastMetrics: FrameMetrics? = null
     private var stableSinceMs: Long = 0L
     private var lastAnalyzeMs: Long = 0L
     private var lastReadyMs: Long = 0L
+    private val imageProxyTransformFactory = ImageProxyTransformFactory().apply {
+        setUsingRotationDegrees(true)
+    }
 
     @androidx.camera.core.ExperimentalGetImage
     override fun analyze(image: ImageProxy) {
@@ -114,6 +119,10 @@ class CaptureAutoShutterAnalyzer(
             lastAnalyzeMs = now
 
             if (image.format != ImageFormat.YUV_420_888) return
+
+            if (BuildConfig.DEBUG) {
+                publishDebugOverlay(image)
+            }
 
             val metrics = extractMetrics(image) ?: return
             if (BuildConfig.DEBUG) {
@@ -159,6 +168,25 @@ class CaptureAutoShutterAnalyzer(
         stableSinceMs = 0L
         lastAnalyzeMs = 0L
         lastReadyMs = 0L
+    }
+
+    private fun publishDebugOverlay(image: ImageProxy) {
+        val callback = onDebugOverlayUpdated ?: return
+        val rotationDegrees = image.imageInfo.rotationDegrees
+        val (orientedWidth, orientedHeight) = OcrPreviewRegionRects.orientedSize(
+            bufferWidth = image.width,
+            bufferHeight = image.height,
+            rotationDegrees = rotationDegrees,
+        )
+        callback(
+            OcrPreviewOverlayUpdate(
+                sourceTransform = imageProxyTransformFactory.getOutputTransform(image),
+                orientedWidth = orientedWidth,
+                orientedHeight = orientedHeight,
+                guideRect = OcrPreviewRegionRects.guideRect(orientedWidth, orientedHeight),
+                ocrRect = OcrPreviewRegionRects.ocrRect(orientedWidth, orientedHeight),
+            ),
+        )
     }
 
     private fun extractMetrics(image: ImageProxy): FrameMetrics? {

@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.Surface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Row
@@ -17,6 +18,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import com.example.bowlingmaster200.BuildConfig
+import com.example.bowlingmaster200.ocr.detection.OpenCvInitState
+import com.example.bowlingmaster200.ocr.detection.OpenCvInitializer
+import com.example.bowlingmaster200.ocr.detection.ScoreFrameDetectionDiagnostics
+import com.example.bowlingmaster200.ocr.detection.ScoreFrameFindContoursDebugConfig
+import com.example.bowlingmaster200.ocr.detection.ScoreFrameDetector
 import com.example.bowlingmaster200.ocr.service.OcrLogger
 import com.example.bowlingmaster200.ocr.service.OcrMlKitInputDebugSnapshot
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,6 +42,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -61,8 +68,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.bowlingmaster200.camera.CameraFrameCapture
 import com.example.bowlingmaster200.camera.CapturedCameraFrame
 import java.util.concurrent.Executors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val CAPTURE_AUTO_SHUTTER_DEBUG_TAG = "CaptureAutoShutterDebug"
+private const val SCORE_FRAME_DEBUG_TAG = "ScoreFrameDebug"
 
 @Composable
 fun CameraScreen(
@@ -103,12 +113,6 @@ fun CameraScreenContent(
         hasCameraPermission = granted
     }
 
-    LaunchedEffect(Unit) {
-        if (!hasCameraPermission) {
-            permissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
-
     val previewView = remember {
         PreviewView(context).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -118,33 +122,172 @@ fun CameraScreenContent(
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var autoShutterState by remember { mutableStateOf(CaptureAutoShutterState()) }
+    var ocrOverlayUpdate by remember { mutableStateOf<OcrPreviewOverlayUpdate?>(null) }
     val autoShutterAnalyzer = remember {
-        CaptureAutoShutterAnalyzer { state ->
-            mainHandler.post { autoShutterState = state }
-        }
+        CaptureAutoShutterAnalyzer(
+            onStateChanged = { state ->
+                mainHandler.post { autoShutterState = state }
+            },
+            onDebugOverlayUpdated = if (BuildConfig.DEBUG) {
+                { update -> mainHandler.post { ocrOverlayUpdate = update } }
+            } else {
+                null
+            },
+        )
     }
     var autoShutterPaused by remember { mutableStateOf(false) }
     var showDebugSnapshot by remember { mutableStateOf(false) }
     var debugSnapshotBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var scoreFrameDebugBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var scoreFrameWarpedBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var scoreFrameDetectionFailed by remember { mutableStateOf(false) }
+    var scoreFrameDetecting by remember { mutableStateOf(false) }
+    var scoreFrameDiagnostics by remember { mutableStateOf<ScoreFrameDetectionDiagnostics?>(null) }
+    var openCvInitState by remember { mutableStateOf(OpenCvInitState.NOT_INITIALIZED) }
     val hasDebugSnapshot = !uiState.isProcessing && OcrMlKitInputDebugSnapshot.exists(context)
 
-    DisposableEffect(showDebugSnapshot) {
-        if (showDebugSnapshot && BuildConfig.DEBUG) {
-            val file = OcrMlKitInputDebugSnapshot.snapshotFile(context)
-            debugSnapshotBitmap = if (file.exists()) {
+    LaunchedEffect(Unit) {
+        openCvInitState = OpenCvInitializer.currentState()
+        scoreFrameDiagnostics = ScoreFrameDetectionDiagnostics.fromInitState(
+            startMessage = "CameraScreen startup",
+            endMessage = "OpenCV state: ${openCvInitState.displayStatus()}",
+            initState = openCvInitState,
+        )
+        if (!hasCameraPermission) {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            debugSnapshotBitmap?.recycle()
+            debugSnapshotBitmap = null
+            scoreFrameDebugBitmap?.recycle()
+            scoreFrameDebugBitmap = null
+            scoreFrameWarpedBitmap?.recycle()
+            scoreFrameWarpedBitmap = null
+        }
+    }
+
+    LaunchedEffect(showDebugSnapshot) {
+        if (!showDebugSnapshot) {
+            debugSnapshotBitmap?.recycle()
+            debugSnapshotBitmap = null
+            scoreFrameDebugBitmap?.recycle()
+            scoreFrameWarpedBitmap?.recycle()
+            scoreFrameDebugBitmap = null
+            scoreFrameWarpedBitmap = null
+            scoreFrameDetectionFailed = false
+            scoreFrameDiagnostics = null
+            scoreFrameDetecting = false
+            return@LaunchedEffect
+        }
+
+        if (!BuildConfig.DEBUG) {
+            return@LaunchedEffect
+        }
+
+        scoreFrameDetecting = true
+        val initState = OpenCvInitializer.currentState()
+        openCvInitState = initState
+
+        val file = OcrMlKitInputDebugSnapshot.snapshotFile(context)
+        val snapshot = withContext(Dispatchers.IO) {
+            if (file.exists()) {
                 BitmapFactory.decodeFile(file.absolutePath)
             } else {
                 null
             }
-            OcrLogger.logSnapshotBitmapCorrelation(
-                context = context,
-                phase = "debug_snapshot_open",
-                bitmap = debugSnapshotBitmap,
-            )
         }
-        onDispose {
-            debugSnapshotBitmap?.recycle()
-            debugSnapshotBitmap = null
+        debugSnapshotBitmap?.recycle()
+        debugSnapshotBitmap = snapshot
+        OcrLogger.logSnapshotBitmapCorrelation(
+            context = context,
+            phase = "debug_snapshot_open",
+            bitmap = snapshot,
+        )
+
+        if (!initState.isReady) {
+            scoreFrameDetecting = false
+            scoreFrameDetectionFailed = true
+            scoreFrameDiagnostics = ScoreFrameDetectionDiagnostics.fromInitState(
+                startMessage = "detect flow",
+                endMessage = "detect skipped: OpenCV phase=${initState.displayStatus()}",
+                initState = initState,
+                forDetectExecution = true,
+            )
+            return@LaunchedEffect
+        }
+
+        if (snapshot == null) {
+            Log.d(
+                SCORE_FRAME_DEBUG_TAG,
+                "detect skipped showDebugSnapshot=$showDebugSnapshot debugSnapshotBitmap=null",
+            )
+            scoreFrameDetecting = false
+            scoreFrameDiagnostics = ScoreFrameDetectionDiagnostics.fromInitState(
+                startMessage = "detect flow",
+                endMessage = "detect skipped: snapshot bitmap is null",
+                initState = initState,
+            )
+            return@LaunchedEffect
+        }
+
+        scoreFrameDebugBitmap?.recycle()
+        scoreFrameWarpedBitmap?.recycle()
+        scoreFrameDebugBitmap = null
+        scoreFrameWarpedBitmap = null
+        scoreFrameDetectionFailed = false
+
+        val inputBitmap = snapshot
+        val detectStartMessage =
+            "bitmap=${inputBitmap.width}x${inputBitmap.height} " +
+                "recycled=${inputBitmap.isRecycled} config=${inputBitmap.config}"
+        scoreFrameDiagnostics = ScoreFrameDetectionDiagnostics.fromInitState(
+            startMessage = detectStartMessage,
+            endMessage = "detect starting: OpenCV phase=${initState.displayStatus()}",
+            initState = initState,
+            forDetectExecution = true,
+        )
+        try {
+            ScoreFrameFindContoursDebugConfig.snapshotContext = context.applicationContext
+            val detectionResult = withContext(Dispatchers.Default) {
+                ScoreFrameDetector.detect(inputBitmap)
+            }
+            if (!showDebugSnapshot) {
+                detectionResult.debugBitmap?.recycle()
+                detectionResult.warpedBitmap?.recycle()
+                detectionResult.contour?.release()
+                detectionResult.polygon?.release()
+                return@LaunchedEffect
+            }
+            detectionResult.contour?.release()
+            detectionResult.polygon?.release()
+
+            scoreFrameDebugBitmap = detectionResult.debugBitmap
+            scoreFrameWarpedBitmap = detectionResult.warpedBitmap
+            scoreFrameDiagnostics = detectionResult.diagnostics
+            scoreFrameDetectionFailed = detectionResult.diagnostics.failureReason != null
+            Log.d(
+                SCORE_FRAME_DEBUG_TAG,
+                "detect finished debugBitmap=${detectionResult.debugBitmap?.width}x" +
+                    "${detectionResult.debugBitmap?.height} " +
+                    "warpedBitmap=${detectionResult.warpedBitmap?.width}x" +
+                    "${detectionResult.warpedBitmap?.height} " +
+                    "scoreFrameWarpedBitmap=${scoreFrameWarpedBitmap?.width}x" +
+                    "${scoreFrameWarpedBitmap?.height} " +
+                    "failed=$scoreFrameDetectionFailed",
+            )
+        } catch (error: Exception) {
+            Log.d(SCORE_FRAME_DEBUG_TAG, "detect failed", error)
+            scoreFrameDiagnostics = ScoreFrameDetectionDiagnostics.fromException(
+                startMessage = detectStartMessage,
+                error = error,
+            )
+            scoreFrameDetectionFailed = true
+        } finally {
+            ScoreFrameFindContoursDebugConfig.snapshotContext = null
+            scoreFrameDetecting = false
         }
     }
 
@@ -158,14 +301,19 @@ fun CameraScreenContent(
         val listener = Runnable {
             try {
                 val cameraProvider = cameraProviderFuture.get()
-                val preview = Preview.Builder().build().also {
-                    it.surfaceProvider = previewView.surfaceProvider
-                }
+                val preview = Preview.Builder()
+                    .setTargetRotation(Surface.ROTATION_0)
+                    .build()
+                    .also {
+                        it.surfaceProvider = previewView.surfaceProvider
+                    }
                 val capture = ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                    .setTargetRotation(Surface.ROTATION_0)
                     .build()
                 val analysis = ImageAnalysis.Builder()
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setTargetRotation(Surface.ROTATION_0)
                     .build()
                     .also { it.setAnalyzer(analysisExecutor, autoShutterAnalyzer) }
                 imageCapture = capture
@@ -194,6 +342,7 @@ fun CameraScreenContent(
     LaunchedEffect(scanGeneration) {
         autoShutterPaused = false
         autoShutterAnalyzer.reset()
+        ocrOverlayUpdate = null
     }
 
     Log.d(
@@ -256,6 +405,8 @@ fun CameraScreenContent(
                     )
                     CaptureGuideOverlay(
                         frameReady = autoShutterState.ready,
+                        previewView = previewView,
+                        overlayUpdate = ocrOverlayUpdate,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -353,18 +504,38 @@ fun CameraScreenContent(
                 onDismissRequest = { showDebugSnapshot = false },
                 title = { Text("ML Kit Input Snapshot") },
                 text = {
-                    val bitmap = debugSnapshotBitmap
-                    if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = "ML Kit debug snapshot",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .widthIn(max = 480.dp),
-                            contentScale = ContentScale.FillWidth,
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 520.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        val bitmap = debugSnapshotBitmap
+                        if (bitmap != null) {
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = "ML Kit debug snapshot",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 480.dp)
+                                    .heightIn(max = 220.dp),
+                                contentScale = ContentScale.FillWidth,
+                            )
+                        } else {
+                            Text("No snapshot yet. Run OCR first.")
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        HorizontalDivider()
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        ScoreFrameDetectionDebugSection(
+                            diagnostics = scoreFrameDiagnostics,
+                            isDetecting = scoreFrameDetecting,
+                            debugBitmap = scoreFrameDebugBitmap,
+                            warpedBitmap = scoreFrameWarpedBitmap,
+                            detectionFailed = scoreFrameDetectionFailed,
                         )
-                    } else {
-                        Text("No snapshot yet. Run OCR first.")
                     }
                 },
                 confirmButton = {
@@ -372,6 +543,103 @@ fun CameraScreenContent(
                         Text("Close")
                     }
                 },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScoreFrameDetectionDebugSection(
+    diagnostics: ScoreFrameDetectionDiagnostics?,
+    isDetecting: Boolean,
+    debugBitmap: android.graphics.Bitmap?,
+    warpedBitmap: android.graphics.Bitmap?,
+    detectionFailed: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text(
+            text = "Score Frame Detection",
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        if (isDetecting) {
+            CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
+        debugBitmap?.takeUnless { it.isRecycled }?.let { bitmap ->
+            Text(
+                text = "debugBitmap (${bitmap.width}x${bitmap.height})",
+                style = MaterialTheme.typography.labelSmall,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = "Score frame detection debug",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 480.dp)
+                    .heightIn(min = 64.dp, max = 200.dp),
+                contentScale = ContentScale.Fit,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
+        warpedBitmap?.takeUnless { it.isRecycled }?.let { bitmap ->
+            Text(
+                text = "warpedBitmap",
+                style = MaterialTheme.typography.labelSmall,
+            )
+            Text(
+                text = "${bitmap.width} × ${bitmap.height}",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = "Score frame warped",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 480.dp)
+                    .heightIn(min = 64.dp, max = 200.dp),
+                contentScale = ContentScale.Fit,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
+        diagnostics?.warpVerificationSummary?.let { summary ->
+            Text(
+                text = "Warp verification",
+                style = MaterialTheme.typography.labelSmall,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
+        Text(
+            text = diagnostics?.toDisplayText()
+                ?: ScoreFrameDetectionDiagnostics.pendingUiState().toDisplayText(),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
+        )
+
+        if (detectionFailed || diagnostics?.failureReason != null) {
+            Text(
+                text = "Score frame not detected",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
             )
         }
     }

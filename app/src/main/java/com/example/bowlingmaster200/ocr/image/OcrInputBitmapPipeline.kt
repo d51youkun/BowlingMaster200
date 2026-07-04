@@ -20,6 +20,10 @@ object OcrInputBitmapPipeline {
         val guideRect: Rect,
         val ocrRect: Rect,
         val trimBottomPx: Int,
+        val croppedWidth: Int,
+        val croppedHeight: Int,
+        val trimmedWidth: Int,
+        val trimmedHeight: Int,
     )
 
     data class PreparedResult(
@@ -39,8 +43,12 @@ object OcrInputBitmapPipeline {
         val ocrRect = Rect(extendedLeft, guideRect.top, extendedRight, extendedBottom)
 
         val cropped = OcrRegionCrop.crop(oriented, ocrRect) ?: return null
+        val croppedWidth = cropped.width
+        val croppedHeight = cropped.height
         val trimmed = OcrDynamicBottomTrim.trimBottom(cropped)
-        val trimBottomPx = (cropped.height - trimmed.height).coerceAtLeast(0)
+        val trimmedWidth = trimmed.width
+        val trimmedHeight = trimmed.height
+        val trimBottomPx = (croppedHeight - trimmedHeight).coerceAtLeast(0)
         if (trimmed !== cropped) {
             cropped.recycle()
         }
@@ -62,6 +70,10 @@ object OcrInputBitmapPipeline {
                 guideRect = guideRect,
                 ocrRect = ocrRect,
                 trimBottomPx = trimBottomPx,
+                croppedWidth = croppedWidth,
+                croppedHeight = croppedHeight,
+                trimmedWidth = trimmedWidth,
+                trimmedHeight = trimmedHeight,
             ),
         )
     }
