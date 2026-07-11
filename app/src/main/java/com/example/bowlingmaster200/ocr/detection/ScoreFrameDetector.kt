@@ -1,5 +1,6 @@
 package com.example.bowlingmaster200.ocr.detection
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import org.opencv.android.Utils
@@ -12,6 +13,7 @@ import org.opencv.core.Size
 import org.opencv.core.Core
 import org.opencv.imgproc.Imgproc
 import com.example.bowlingmaster200.ocr.preprocess.WarpedOcrPreprocessDebug
+import com.example.bowlingmaster200.ocr.service.OcrDebugSnapshot
 import kotlin.math.hypot
 
 /**
@@ -28,7 +30,7 @@ object ScoreFrameDetector {
     private const val APPROX_EPSILON_RATIO = 0.02
     private const val DEBUG_AREA_LOG_THRESHOLD = 100.0
 
-    fun detect(bitmap: Bitmap): ScoreFrameDetectionResult {
+    fun detect(bitmap: Bitmap, context: Context? = null): ScoreFrameDetectionResult {
         val openCvInitState = OpenCvInitializer.currentState()
         val startMessage =
             "bitmap=${bitmap.width}x${bitmap.height} recycled=${bitmap.isRecycled} config=${bitmap.config}"
@@ -66,6 +68,10 @@ object ScoreFrameDetector {
                 failureReason = "invalid bitmap",
                 openCvInitState = openCvInitState,
             )
+        }
+
+        ScoreFrameFindContoursDebugConfig.snapshotContext?.let { ctx ->
+            OcrDebugSnapshot.saveOriginal(ctx, bitmap)
         }
 
         val srcMat = Mat()
@@ -192,7 +198,12 @@ object ScoreFrameDetector {
                 Log.w(TAG, "WARNING: quad changed")
             }
             val warpedBitmap = warpPerspective(srcMat, ordered)
-            warpedBitmap?.let(WarpedOcrPreprocessDebug::run)
+            ScoreFrameFindContoursDebugConfig.snapshotContext?.let { ctx ->
+                warpedBitmap?.let { OcrDebugSnapshot.saveWarp(ctx, it) }
+            }
+            if (context != null) {
+                warpedBitmap?.let { WarpedOcrPreprocessDebug.run(context, it) }
+            }
             val debugBitmap = renderDebugBitmap(
                 src = srcMat,
                 visualizationEntries = selection.visualizationEntries,

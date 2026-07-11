@@ -2,6 +2,8 @@ package com.example.bowlingmaster200.ocr.preprocess
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.bowlingmaster200.ocr.layout.LayoutAnalyzer
+import com.example.bowlingmaster200.ocr.service.MlKitTextStructureLog
 import com.google.mlkit.vision.text.Text
 
 /**
@@ -25,11 +27,17 @@ internal object WarpedThresholdOcrLog {
         )
     }
 
-    fun logSuccess(visionText: Text) {
+    fun logSuccess(
+        visionText: Text,
+        ocrWidth: Int,
+        ocrHeight: Int,
+        recognitionLogKey: String = "recognitionText",
+    ) {
+        MlKitTextStructureLog.log(visionText)
         Log.d(
             TAG,
             buildString {
-                appendLine("recognitionText=${visionText.text}")
+                appendLine("$recognitionLogKey=${visionText.text}")
                 visionText.textBlocks.forEachIndexed { blockIndex, block ->
                     block.lines.forEachIndexed { lineIndex, line ->
                         appendLine(
@@ -45,6 +53,11 @@ internal object WarpedThresholdOcrLog {
                     }
                 }
             },
+        )
+        LayoutAnalyzer.analyzeFromMlKit(
+            visionText = visionText,
+            ocrWidth = ocrWidth,
+            ocrHeight = ocrHeight,
         )
     }
 

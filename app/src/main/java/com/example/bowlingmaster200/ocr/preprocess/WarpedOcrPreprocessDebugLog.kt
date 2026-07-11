@@ -12,19 +12,15 @@ object WarpedOcrPreprocessDebugLog {
 
     private const val TAG = "WarpedOcrPreprocessDebug"
 
-    fun logGray(mat: Mat) {
-        logSize("warped_gray", mat)
+    fun logGray(mat: Mat, regionPrefix: String) {
+        logSize("${regionPrefix}_gray", mat)
     }
 
-    fun logBlur(mat: Mat) {
-        logSize("warped_blur", mat)
-    }
-
-    fun logThreshold(mat: Mat) {
+    fun logThreshold(mat: Mat, regionPrefix: String) {
         if (!BuildConfig.DEBUG) return
         Log.d(
             TAG,
-            "warped_threshold width=${mat.cols()} height=${mat.rows()} " +
+            "${regionPrefix}_threshold width=${mat.cols()} height=${mat.rows()} " +
                 "nonZero=${countNonZeroSafe(mat)}",
         )
     }

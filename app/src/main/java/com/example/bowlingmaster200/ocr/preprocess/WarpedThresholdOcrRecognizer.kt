@@ -11,6 +11,8 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
  */
 object WarpedThresholdOcrRecognizer {
 
+    private const val MIN_ML_KIT_DIMENSION_PX = 32
+
     private val recognizer by lazy {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
@@ -19,7 +21,10 @@ object WarpedThresholdOcrRecognizer {
      * [thresholdBitmap] は warped_threshold.png と同一の Bitmap インスタンスを渡すこと。
      * ML Kit 処理完了後に recycle する。
      */
-    fun recognize(thresholdBitmap: Bitmap) {
+    fun recognize(
+        thresholdBitmap: Bitmap,
+        recognitionLogKey: String = "recognitionText",
+    ) {
         if (thresholdBitmap.isRecycled) {
             WarpedThresholdOcrLog.logSkipped("bitmap already recycled")
             return
@@ -29,12 +34,16 @@ object WarpedThresholdOcrRecognizer {
             return
         }
 
-        val (ocrBitmap, ownsArgbCopy) = WarpedThresholdBitmapConverter.ensureArgb8888(thresholdBitmap)
+        val (baseBitmap, ownsArgbCopy) = WarpedThresholdBitmapConverter.ensureArgb8888(thresholdBitmap)
+        val ocrBitmap = scaleToMinMlKitSize(baseBitmap)
         val recycleTargets = mutableListOf<Bitmap>()
+        recycleTargets += thresholdBitmap
         if (ownsArgbCopy) {
+            recycleTargets += baseBitmap
+        }
+        if (ocrBitmap !== baseBitmap) {
             recycleTargets += ocrBitmap
         }
-        recycleTargets += thresholdBitmap
 
         WarpedThresholdOcrLog.logInputBitmap(ocrBitmap)
 
@@ -42,7 +51,12 @@ object WarpedThresholdOcrRecognizer {
             val inputImage = InputImage.fromBitmap(ocrBitmap, 0)
             recognizer.process(inputImage)
                 .addOnSuccessListener { visionText ->
-                    WarpedThresholdOcrLog.logSuccess(visionText)
+                    WarpedThresholdOcrLog.logSuccess(
+                        visionText = visionText,
+                        ocrWidth = ocrBitmap.width,
+                        ocrHeight = ocrBitmap.height,
+                        recognitionLogKey = recognitionLogKey,
+                    )
                 }
                 .addOnFailureListener { error ->
                     WarpedThresholdOcrLog.logFailure(
@@ -64,5 +78,21 @@ object WarpedThresholdOcrRecognizer {
                 }
             }
         }
+    }
+
+    private fun scaleToMinMlKitSize(bitmap: Bitmap): Bitmap {
+        val width = bitmap.width
+        val height = bitmap.height
+        val scale = maxOf(
+            MIN_ML_KIT_DIMENSION_PX.toFloat() / width,
+            MIN_ML_KIT_DIMENSION_PX.toFloat() / height,
+            1f,
+        )
+        if (scale <= 1f) {
+            return bitmap
+        }
+        val targetWidth = (width * scale).toInt().coerceAtLeast(MIN_ML_KIT_DIMENSION_PX)
+        val targetHeight = (height * scale).toInt().coerceAtLeast(MIN_ML_KIT_DIMENSION_PX)
+        return Bitmap.createScaledBitmap(bitmap, targetWidth, targetHeight, true)
     }
 }

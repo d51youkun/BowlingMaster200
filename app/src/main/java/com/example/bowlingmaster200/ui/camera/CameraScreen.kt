@@ -251,8 +251,9 @@ fun CameraScreenContent(
         )
         try {
             ScoreFrameFindContoursDebugConfig.snapshotContext = context.applicationContext
+            val appContext = context.applicationContext
             val detectionResult = withContext(Dispatchers.Default) {
-                ScoreFrameDetector.detect(inputBitmap)
+                ScoreFrameDetector.detect(inputBitmap, appContext)
             }
             if (!showDebugSnapshot) {
                 detectionResult.debugBitmap?.recycle()
