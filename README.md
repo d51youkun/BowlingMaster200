@@ -43,7 +43,7 @@
 仕様対応と iOS での差分（Android の OpenCV＋ML Kit OCR コアの代わりに
 Apple Vision を使用する等）は [`ios/README.md`](ios/README.md) を参照してください。
 
-- バージョン 1.0.0（build 1）、Bundle ID `com.d51youkun.bowlingmaster200`
+- バージョン 1.0.1（build 2）、Bundle ID `com.d51youkun.bowlingmaster200`
 - ビルドは GitHub Actions（`.github/workflows/ios-build.yml`）で
-  署名なし IPA を作り、Release `ios-v1.0.0` に公開します
+  署名なし IPA を作り、Release `ios-v1.0.1` に公開します
 - Android 版はこのリポジトリの従来どおりです（iOS 作業では変更していません）
