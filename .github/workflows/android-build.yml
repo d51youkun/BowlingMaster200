@@ -31,7 +31,18 @@ jobs:
 
       - name: Build APK
         working-directory: android
-        run: gradle :app:assembleRelease --stacktrace
+        run: |
+          set +e
+          gradle :app:assembleRelease --stacktrace > build.log 2>&1
+          code=$?
+          tail -n 200 build.log
+          if [ $code -ne 0 ]; then
+            grep -E "^(e:|FAILURE|\* What went wrong|Could not|error:)" -A3 build.log | head -n 60 | while IFS= read -r line; do
+              esc=$(printf '%s' "$line" | sed 's/%/%25/g')
+              echo "::error::$esc"
+            done
+          fi
+          exit $code
 
       - name: Inspect APK
         run: |
