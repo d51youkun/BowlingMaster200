@@ -8,7 +8,7 @@ Google Drive バックアップ対象外、レーン分析・汎用 AI 分析対
 
 - SwiftUI / iOS 17+ / iPhone・iPad 両対応 / UI は日本語
 - Bundle ID: `com.d51youkun.bowlingmaster200`、表示名 BowlingMaster200
-- バージョン 1.0.0（build 1）
+- バージョン 1.0.1（build 2）
 - タブ: ホーム / ゲーム / カメラ / 統計
 
 ## 仕様対応
@@ -38,6 +38,13 @@ Google Drive バックアップ対象外、レーン分析・汎用 AI 分析対
   LOCKED で iOS では使えないため、Apple Vision
   （VNRecognizeTextRequest）＋記号行パーサーで代替した新規実装。
   枠検出・透視変換・AutoShutter は未実装。
+- 1.0.1: 実シート撮影でヘッダーの「Fax」等を拾って「F X」という
+  不正な候補が出た問題を修正。フレーム番号行からスコア表の格子を
+  推定して表の中の記号だけを候補にし、不正な組み合わせ
+  （F の次に X、合計 10 超、X の次に / など）は空欄にして手修正に
+  回す。スペアの黒三角形・ストライクの蝶ネクタイはセルの黒画素
+  密度で判定する（格子推定に失敗したら数字だけの部分候補）。
+  複数ゲームが縦に並ぶシートでは最初のゲーム行を読む。
 - 残ピンは Vision の文字認識では特定できないため、確認画面で
   ピン図をタップして確認する形（SpareMaster のピン UI 並び）。
   未確認のまま反映もできる（pinsLeftMask は nil のまま保存される）。
@@ -46,5 +53,5 @@ Google Drive バックアップ対象外、レーン分析・汎用 AI 分析対
 ## ビルド
 
 GitHub Actions（`.github/workflows/ios-build.yml`、macOS）で
-`ios/build_ipa.sh` を実行し、署名なし IPA を Release `ios-v1.0.0` に上げる。
+`ios/build_ipa.sh` を実行し、署名なし IPA を Release `ios-v1.0.1` に上げる。
 Android（Gradle）は CI でもビルドしない。
