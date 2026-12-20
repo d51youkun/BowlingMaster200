@@ -386,15 +386,19 @@ struct CameraView: View {
 
     @ViewBuilder
     private func editCell(_ r: Int) -> some View {
-        let active = cellActive(r)
-        Text(active ? (editCells[r]?.symbol ?? "") : "")
+        let active: Bool = cellActive(r)
+        let symbol: String = active ? (editCells[r]?.symbol ?? "") : ""
+        let isSelected: Bool = selectedRoll == r
+        let bg: Color = isSelected ? Color.blue.opacity(0.30)
+            : (active ? Color.blue.opacity(0.06) : Color.gray.opacity(0.15))
+        let stroke: Color = isSelected ? Color.blue : Color.blue.opacity(0.4)
+        let lineWidth: CGFloat = isSelected ? 2 : 1
+        Text(symbol)
             .font(.largeTitle.bold())
             .frame(maxWidth: .infinity)
             .frame(height: 64)
-            .background(selectedRoll == r ? Color.blue.opacity(0.30)
-                        : (active ? Color.blue.opacity(0.06) : Color.gray.opacity(0.15)))
-            .overlay(Rectangle().stroke(selectedRoll == r ? Color.blue : Color.blue.opacity(0.4),
-                                        lineWidth: selectedRoll == r ? 2 : 1))
+            .background(bg)
+            .overlay(Rectangle().stroke(stroke, lineWidth: lineWidth))
             .contentShape(Rectangle())
             .onTapGesture { if active { selectedRoll = r } }
             .accessibilityLabel("\(activeFrame + 1)フレーム \(r + 1)投目")
