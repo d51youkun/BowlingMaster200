@@ -19,6 +19,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Run OCR parser unit tests
+        run: |
+          set -o pipefail
+          swiftc -parse-as-library \
+            ios/BowlingMaster200/Models.swift \
+            ios/BowlingMaster200/OCRParser.swift \
+            ios/Tests/OCRParserTests.swift \
+            -o /tmp/ocr-parser-tests
+          /tmp/ocr-parser-tests
+
       - name: Build unsigned IPA
         run: |
           set -o pipefail
@@ -39,17 +49,17 @@ jobs:
           test -f "$APP/AppIcon1024.png"
           plutil -p "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist" | grep -x 'com.d51youkun.bowlingmaster200'
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" | grep -x '1.0.0'
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist" | grep -x '1'
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" | grep -x '1.0.1'
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist" | grep -x '2'
           /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Info.plist" | grep -x 'BowlingMaster200'
           file "$APP/BowlingMaster200"
 
-      - name: Publish release ios-v1.0.0
+      - name: Publish release ios-v1.0.1
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          NOTES="BowlingMaster200 iOS版 1.0.0（build 1、未署名IPA）
+          NOTES="BowlingMaster200 iOS版 1.0.1（build 2、未署名IPA）
 
           統合仕様書 docs/BowlingMaster200_SPEC.md v1.2 に従ったiOS移植です。
           ホーム／ゲーム（セル選択＋仕様どおりのキーパッド入力・履歴・詳細・削除）／
@@ -57,11 +67,16 @@ jobs:
           統計（AVG・High/Low・Strike%/Spare%/Open%）。
 
           Android版のOpenCV＋ML Kit OCRコアはiOSでは使えないため、Apple Visionで代替しています。
+
+          1.0.1: 実シート撮影でヘッダーのFax等を拾い「F X」という不正な候補が出た問題を修正。
+          フレーム番号行からスコア表の格子を推定して表内の記号だけを候補にし、
+          不正な組み合わせは空欄にして手修正に回します。スペアの黒三角形と
+          ストライクの蝶ネクタイはセルの黒画素密度で判定します。
           実機未確認です。"
-          if gh release view ios-v1.0.0 >/dev/null 2>&1; then
-            gh release upload ios-v1.0.0 ios/build/BowlingMaster200.ipa --clobber
-            gh release edit ios-v1.0.0 --notes "$NOTES"
+          if gh release view ios-v1.0.1 >/dev/null 2>&1; then
+            gh release upload ios-v1.0.1 ios/build/BowlingMaster200.ipa --clobber
+            gh release edit ios-v1.0.1 --notes "$NOTES"
           else
-            gh release create ios-v1.0.0 ios/build/BowlingMaster200.ipa \
-              --title "BowlingMaster200 iOS 1.0.0" --notes "$NOTES"
+            gh release create ios-v1.0.1 ios/build/BowlingMaster200.ipa \
+              --title "BowlingMaster200 iOS 1.0.1" --notes "$NOTES"
           fi
