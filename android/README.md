@@ -7,7 +7,7 @@
 Google Drive バックアップ対象外、レーン分析・汎用 AI 分析対象外）。
 iOS版 1.0.0 と同じ仕様解釈で揃えている。
 
-- Kotlin / Jetpack Compose / minSdk 26（Android 8.0+）/ UI は日本語
+- Kotlin / Jetpack Compose / minSdk 26（Android 8.0+、ARM端末向け arm64-v8a / armeabi-v7a）/ UI は日本語
 - package: `com.d51youkun.bowlingmaster200`、表示名 BowlingMaster200
 - バージョン 1.0.0（versionCode 1）
 - タブ: ホーム / ゲーム / カメラ / 統計
