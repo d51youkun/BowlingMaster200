@@ -20,7 +20,12 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build unsigned IPA
-        run: bash ios/build_ipa.sh build
+        run: |
+          set -o pipefail
+          if ! bash ios/build_ipa.sh build 2>&1 | tee /tmp/build.log; then
+            echo "::error title=build failed::$(tail -n 60 /tmp/build.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          fi
 
       - name: Verify IPA contents
         run: |
