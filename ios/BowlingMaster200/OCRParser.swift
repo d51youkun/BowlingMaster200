@@ -46,7 +46,10 @@ struct OCRGrid: Equatable {
         let right = columnBoundaries[frame + 1]
         let w = right - left
         if frame == 9 {
-            return (0..<3).map { (left + w * Double($0) / 3, left + w * Double($0 + 1) / 3) }
+            let third: Double = w / 3
+            return [(left, left + third),
+                    (left + third, left + third * 2),
+                    (left + third * 2, right)]
         }
         return [(left, left + w * 0.40), (left + w * 0.40, right)]
     }
@@ -414,7 +417,7 @@ enum ScoreSheetParser {
     // are impossible and are cleared.
 
     static func isLegalCell(frames: GameFrames, frame: Int, roll: Int) -> Bool {
-        guard let symbol = frames[frame][roll]?.symbol else { return true }
+        guard frames[frame][roll] != nil else { return true }
         return invalidReason(cells: frames[frame], frame: frame) == nil
             || legalPrefix(cells: frames[frame], frame: frame, through: roll)
     }
