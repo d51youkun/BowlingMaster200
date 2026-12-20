@@ -36,16 +36,19 @@ struct ScoreboardView: View {
 
     @ViewBuilder
     private func cell(frame f: Int, roll r: Int) -> some View {
-        let active = Bowling.isCellActive(frames: frames, frame: f, roll: r)
-        let isSelected = selected?.0 == f && selected?.1 == r
-        Text(active ? (frames[f][r]?.symbol ?? "") : "")
+        let active: Bool = Bowling.isCellActive(frames: frames, frame: f, roll: r)
+        let isSelected: Bool = selected?.0 == f && selected?.1 == r
+        let symbol: String = active ? (frames[f][r]?.symbol ?? "") : ""
+        let bg: Color = isSelected ? Color.blue.opacity(0.30)
+            : (active ? Color.clear : Color.gray.opacity(0.15))
+        let stroke: Color = isSelected ? Color.blue : Color.blue.opacity(0.35)
+        let lineWidth: CGFloat = isSelected ? 2 : 0.5
+        Text(symbol)
             .font(.title3.bold())
             .frame(maxWidth: .infinity)
             .frame(height: 40)
-            .background(isSelected ? Color.blue.opacity(0.30)
-                        : (active ? Color.clear : Color.gray.opacity(0.15)))
-            .overlay(Rectangle().stroke(isSelected ? Color.blue : Color.blue.opacity(0.35),
-                                        lineWidth: isSelected ? 2 : 0.5))
+            .background(bg)
+            .overlay(Rectangle().stroke(stroke, lineWidth: lineWidth))
             .contentShape(Rectangle())
             .onTapGesture {
                 if active { onTap?(f, r) }
