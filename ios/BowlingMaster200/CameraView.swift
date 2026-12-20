@@ -330,89 +330,115 @@ struct CameraView: View {
 
     // Confirmation screen: activeFrame / OCR result / residual pins
     // are all shown (spec 10-1); correction is per-cell (10-3).
+    // Split into subviews so the type checker stays fast.
     private var confirmationView: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("OCR確認").font(.title3.bold())
+            framePicker
+            ocrResultView
+            editCellsView
+            correctionKeypad
+            residualPinsView
+            confirmationActions
+            rawTextView
+        }
+        .padding()
+        .background(Color.blue.opacity(0.05))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
 
-            HStack {
-                Text("対象フレーム")
-                Spacer()
-                Picker("対象フレーム", selection: $activeFrame) {
-                    ForEach(0..<10, id: \.self) { f in
-                        Text("\(f + 1)F").tag(f)
-                    }
-                }
-                .pickerStyle(.menu)
-                .onChange(of: activeFrame) { _, f in loadFrame(f) }
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("OCR判定結果（\(activeFrame + 1)F）")
-                    .font(.headline)
-                Text(editCells.compactMap { $0?.symbol }.joined(separator: " ").isEmpty
-                     ? "読み取れませんでした（空欄から手修正できます）"
-                     : editCells.map { $0?.symbol ?? "□" }.joined(separator: " "))
-                    .font(.title2.bold())
-                    .foregroundStyle(.blue)
-                Text("セルをタップして、下のキーで修正できます。修正後は次セルへ自動で移動します。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            // Editable cells for the active frame.
-            HStack(spacing: 8) {
-                ForEach(0..<editCells.count, id: \.self) { r in
-                    let active = cellActive(r)
-                    Text(active ? (editCells[r]?.symbol ?? "") : "")
-                        .font(.largeTitle.bold())
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 64)
-                        .background(selectedRoll == r ? Color.blue.opacity(0.30)
-                                    : (active ? Color.blue.opacity(0.06) : Color.gray.opacity(0.15)))
-                        .overlay(Rectangle().stroke(selectedRoll == r ? Color.blue : Color.blue.opacity(0.4),
-                                                    lineWidth: selectedRoll == r ? 2 : 1))
-                        .contentShape(Rectangle())
-                        .onTapGesture { if active { selectedRoll = r } }
-                        .accessibilityLabel("\(activeFrame + 1)フレーム \(r + 1)投目")
+    private var framePicker: some View {
+        HStack {
+            Text("対象フレーム")
+            Spacer()
+            Picker("対象フレーム", selection: $activeFrame) {
+                ForEach(0..<10, id: \.self) { f in
+                    Text("\(f + 1)F").tag(f)
                 }
             }
+            .pickerStyle(.menu)
+            .onChange(of: activeFrame) { _, f in loadFrame(f) }
+        }
+    }
 
-            VStack(spacing: 8) {
-                ForEach(keys, id: \.self) { row in
-                    HStack(spacing: 8) {
-                        ForEach(row, id: \.self) { key in
-                            Button { tapKey(key) } label: {
-                                Text(key == "DEL" ? "⌫" : key)
-                                    .font(.title3.bold())
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 52)
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(key == "X" ? .orange : .primary)
-                            .disabled(!keyAllowed(key))
-                        }
-                    }
-                }
-            }
-
-            // Residual pins (spec 10-1). Vision text OCR cannot see
-            // pin marks reliably, so this starts unknown and the
-            // user confirms by tapping (SpareMaster pin UI layout).
-            VStack(alignment: .leading, spacing: 8) {
-                Text("残ピン情報").font(.headline)
-                Text(pinsLeftMask == nil
-                     ? "OCRでは残ピンを特定できませんでした。残っているピンをタップして確認してください（任意）。"
-                     : "残ピン：\(pinNames(mask: pinsLeftMask ?? 0))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                pinDiagram
-                HStack(spacing: 12) {
-                    Button("残ピンなし") { pinsLeftMask = 0 }
-                    Button("未確認に戻す") { pinsLeftMask = nil }
-                }
+    private var ocrResultView: some View {
+        let shown = editCells.map { $0?.symbol ?? "□" }.joined(separator: " ")
+        let isEmpty = editCells.allSatisfy { $0 == nil }
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("OCR判定結果（\(activeFrame + 1)F）")
+                .font(.headline)
+            Text(isEmpty ? "読み取れませんでした（空欄から手修正できます）" : shown)
+                .font(.title2.bold())
+                .foregroundStyle(.blue)
+            Text("セルをタップして、下のキーで修正できます。修正後は次セルへ自動で移動します。")
                 .font(.caption)
-            }
+                .foregroundStyle(.secondary)
+        }
+    }
 
+    private var editCellsView: some View {
+        HStack(spacing: 8) {
+            ForEach(0..<editCells.count, id: \.self) { r in
+                editCell(r)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func editCell(_ r: Int) -> some View {
+        let active = cellActive(r)
+        Text(active ? (editCells[r]?.symbol ?? "") : "")
+            .font(.largeTitle.bold())
+            .frame(maxWidth: .infinity)
+            .frame(height: 64)
+            .background(selectedRoll == r ? Color.blue.opacity(0.30)
+                        : (active ? Color.blue.opacity(0.06) : Color.gray.opacity(0.15)))
+            .overlay(Rectangle().stroke(selectedRoll == r ? Color.blue : Color.blue.opacity(0.4),
+                                        lineWidth: selectedRoll == r ? 2 : 1))
+            .contentShape(Rectangle())
+            .onTapGesture { if active { selectedRoll = r } }
+            .accessibilityLabel("\(activeFrame + 1)フレーム \(r + 1)投目")
+    }
+
+    private var correctionKeypad: some View {
+        VStack(spacing: 8) {
+            ForEach(keys, id: \.self) { row in
+                HStack(spacing: 8) {
+                    ForEach(row, id: \.self) { key in
+                        Button { tapKey(key) } label: {
+                            Text(key == "DEL" ? "⌫" : key)
+                                .font(.title3.bold())
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 52)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(key == "X" ? .orange : .primary)
+                        .disabled(!keyAllowed(key))
+                    }
+                }
+            }
+        }
+    }
+
+    private var residualPinsView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("残ピン情報").font(.headline)
+            Text(pinsLeftMask == nil
+                 ? "OCRでは残ピンを特定できませんでした。残っているピンをタップして確認してください（任意）。"
+                 : "残ピン：\(pinNames(mask: pinsLeftMask ?? 0))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            pinDiagram
+            HStack(spacing: 12) {
+                Button("残ピンなし") { pinsLeftMask = 0 }
+                Button("未確認に戻す") { pinsLeftMask = nil }
+            }
+            .font(.caption)
+        }
+    }
+
+    private var confirmationActions: some View {
+        VStack(spacing: 10) {
             Button {
                 state.applyOCRFrame(frameIndex: activeFrame,
                                     cells: editCells,
@@ -437,19 +463,19 @@ struct CameraView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.large)
-
-            if let candidate {
-                DisclosureGroup("OCR生テキスト（デバッグ用）") {
-                    Text(candidate.rawText.isEmpty ? "（なし）" : candidate.rawText)
-                        .font(.caption.monospaced())
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .font(.caption)
-            }
         }
-        .padding()
-        .background(Color.blue.opacity(0.05))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    @ViewBuilder
+    private var rawTextView: some View {
+        if let candidate {
+            DisclosureGroup("OCR生テキスト（デバッグ用）") {
+                Text(candidate.rawText.isEmpty ? "（なし）" : candidate.rawText)
+                    .font(.caption.monospaced())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(.caption)
+        }
     }
 
     private var pinDiagram: some View {
