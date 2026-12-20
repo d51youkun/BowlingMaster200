@@ -3,11 +3,14 @@ import PhotosUI
 import Vision
 import UIKit
 
-// MARK: - OCR parsing (new iOS implementation)
+// MARK: - OCR (Vision tokens + grid/triangle parsing)
 //
 // The Android OCR core (OpenCV frame detection + ML Kit) is LOCKED on
 // the Android side; iOS cannot reuse it, so this uses Apple Vision
-// text recognition plus a symbol-row parser written for iOS. Per the
+// text recognition with bounding boxes, the pure-logic parser in
+// OCRParser.swift (header exclusion, grid estimation, validity
+// checks), and black-pixel density sampling for the printed spare /
+// strike triangles that text recognition cannot see. Per the
 // integrated spec (8-1), Phase 1 is one-frame OCR assist: estimate
 // the active frame, show the candidate, and let the user confirm and
 // correct it cell by cell before anything is applied (10章). OCR
@@ -20,112 +23,29 @@ struct OCRCandidate {
     var tokenCount: Int
 }
 
-enum ScoreSheetParser {
-    static func parse(lines: [String]) -> OCRCandidate? {
-        let normalized = lines.map(normalize)
-        let lineTokens = normalized.map(tokens(in:))
-        // Prefer lines that look like a symbol row (contain X or /,
-        // or several bowling symbols); this drops frame-number rows
-        // and cumulative-total rows, whose digits are not throws.
-        let symbolLines = lineTokens.filter { toks in
-            toks.contains("X") || toks.contains("/") || toks.count >= 4
-        }
-        let chosen = symbolLines.isEmpty ? lineTokens : symbolLines
-        let allTokens = chosen.flatMap { $0 }
-        DebugLog.append("LayoutAnalysis", "lines=\(lines.count) symbolLines=\(symbolLines.count)")
-        DebugLog.append("SymbolRowAnalysis", "tokens=\(allTokens.joined(separator: " "))")
-        guard !allTokens.isEmpty else { return nil }
-
-        var frames = emptyFrames()
-        var cursor = Bowling.firstEmptyCell(frames: frames)
-        var placed = 0
-        for token in allTokens {
-            guard let cell = cursor else { break }
-            if Bowling.allowedSymbols(frames: frames, frame: cell.0, roll: cell.1).contains(token) {
-                frames[cell.0][cell.1] = RollEntry(symbol: token)
-                placed += 1
-                cursor = Bowling.nextEmptyCell(frames: frames, afterFrame: cell.0, afterRoll: cell.1)
-            }
-            // Tokens that cannot legally go in the next cell are
-            // skipped (partial failure: the cell stays empty for
-            // manual correction, spec 9-2).
-        }
-        guard placed > 0 else { return nil }
-        // activeFrame estimate: first frame that has entries but is
-        // not finished; a completed sheet points at the 10th frame.
-        var active = 9
-        for f in 0..<10 {
-            let hasEntry = frames[f].contains { $0 != nil }
-            let finished = (0..<frames[f].count).allSatisfy { r in
-                !Bowling.isCellActive(frames: frames, frame: f, roll: r) || frames[f][r] != nil
-            }
-            if hasEntry && !finished { active = f; break }
-            if !hasEntry { active = max(0, f - 1); break }
-        }
-        DebugLog.append("SpareSheetPipeline", "placed=\(placed) activeFrame=\(active + 1)")
-        return OCRCandidate(frames: frames,
-                            rawText: lines.joined(separator: "\n"),
-                            activeFrameIndex: active,
-                            tokenCount: placed)
-    }
-
-    private static func normalize(_ line: String) -> String {
-        var s = line.uppercased()
-        let map: [String: String] = [
-            "×": "X", "✕": "X", "✗": "X", "Ｘ": "X",
-            "／": "/", "Ｇ": "G", "Ｆ": "F",
-            "－": "-", "–": "-", "—": "-", "ー": "-",
-            "０": "0", "１": "1", "２": "2", "３": "3", "４": "4",
-            "５": "5", "６": "6", "７": "7", "８": "8", "９": "9",
-        ]
-        for (k, v) in map { s = s.replacingOccurrences(of: k, with: v) }
-        return s
-    }
-
-    /// Bowling symbols in a line. Multi-digit numbers (cumulative
-    /// totals, dates) are ignored; a lone "0" reads as a miss "-".
-    private static func tokens(in line: String) -> [String] {
-        var out: [String] = []
-        let chars = Array(line)
-        var i = 0
-        while i < chars.count {
-            let c = chars[i]
-            if c.isNumber {
-                var j = i
-                while j < chars.count && chars[j].isNumber { j += 1 }
-                if j - i == 1 {
-                    out.append(c == "0" ? "-" : String(c))
-                }
-                i = j
-            } else if "XGF/-".contains(c) {
-                out.append(String(c))
-                i += 1
-            } else {
-                i += 1
-            }
-        }
-        return out
-    }
-}
-
 enum VisionOCR {
-    static func recognize(image: UIImage, completion: @escaping ([String]) -> Void) {
+    static func recognize(image: UIImage,
+                          completion: @escaping ([OCRToken], [String]) -> Void) {
         guard let cgImage = image.cgImage else {
-            completion([])
+            completion([], [])
             return
         }
         let orientation = CGImagePropertyOrientation(image.imageOrientation)
         let request = VNRecognizeTextRequest { req, _ in
             let observations = (req.results as? [VNRecognizedTextObservation]) ?? []
-            // Reading order: top to bottom, then left to right.
-            let sorted = observations.sorted {
-                if abs($0.boundingBox.origin.y - $1.boundingBox.origin.y) > 0.02 {
-                    return $0.boundingBox.origin.y > $1.boundingBox.origin.y
-                }
-                return $0.boundingBox.origin.x < $1.boundingBox.origin.x
+            var tokens: [OCRToken] = []
+            var lines: [String] = []
+            for observation in observations {
+                guard let text = observation.topCandidates(1).first?.string else { continue }
+                lines.append(text)
+                let box = observation.boundingBox
+                tokens.append(OCRToken(text: text,
+                                       x: Double(box.origin.x),
+                                       y: Double(box.origin.y),
+                                       width: Double(box.width),
+                                       height: Double(box.height)))
             }
-            let lines = sorted.compactMap { $0.topCandidates(1).first?.string }
-            DispatchQueue.main.async { completion(lines) }
+            DispatchQueue.main.async { completion(tokens, lines) }
         }
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["ja-JP", "en-US"]
@@ -136,7 +56,7 @@ enum VisionOCR {
                 try handler.perform([request])
             } catch {
                 DebugLog.append("OCR_DEBUG", "Vision error: \(error.localizedDescription)")
-                DispatchQueue.main.async { completion([]) }
+                DispatchQueue.main.async { completion([], []) }
             }
         }
     }
@@ -155,6 +75,85 @@ extension CGImagePropertyOrientation {
         case .rightMirrored: self = .rightMirrored
         @unknown default: self = .up
         }
+    }
+}
+
+/// Black-pixel density per frame sub-cell, sampled from a grayscale
+/// rendering of the photo. Vision coordinates (origin bottom-left)
+/// are converted to pixel coordinates (origin top-left). The black
+/// threshold adapts to the paper brightness inside the symbol row,
+/// so dim photos of gray paper still separate print from paper.
+enum TriangleSampler {
+    static func densities(image: UIImage, grid: OCRGrid) -> [[Double]]? {
+        let maxDimension: CGFloat = 1600
+        let scale = min(1, maxDimension / max(image.size.width, image.size.height))
+        let width = max(1, Int(image.size.width * scale))
+        let height = max(1, Int(image.size.height * scale))
+        // Render upright first (applies EXIF orientation, matching
+        // the coordinate space Vision reports bounding boxes in),
+        // then copy into a grayscale pixel buffer, top row first.
+        let rendererFormat = UIGraphicsImageRendererFormat()
+        rendererFormat.scale = 1
+        let upright = UIGraphicsImageRenderer(
+            size: CGSize(width: width, height: height),
+            format: rendererFormat).image { _ in
+            image.draw(in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        guard let cgImage = upright.cgImage else { return nil }
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        guard let context = CGContext(data: &pixels,
+                                      width: width,
+                                      height: height,
+                                      bitsPerComponent: 8,
+                                      bytesPerRow: width,
+                                      space: CGColorSpaceCreateDeviceGray(),
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else {
+            return nil
+        }
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        func luminance(x: Double, y: Double) -> UInt8 {
+            // Vision y grows upward; pixel rows grow downward.
+            let px = min(width - 1, max(0, Int(x * Double(width))))
+            let py = min(height - 1, max(0, Int((1 - y) * Double(height))))
+            return pixels[py * width + px]
+        }
+
+        // Adaptive threshold from the symbol row's paper brightness.
+        var rowSamples: [UInt8] = []
+        let left = grid.columnBoundaries[0]
+        let right = grid.columnBoundaries[10]
+        for i in 0..<200 {
+            let x = left + (right - left) * Double(i) / 199
+            rowSamples.append(luminance(x: x, y: (grid.rowTop + grid.rowBottom) / 2))
+        }
+        let sorted = rowSamples.sorted()
+        let median = Double(sorted[sorted.count / 2])
+        let threshold = max(40.0, min(140.0, median * 0.68))
+
+        var result: [[Double]] = []
+        for f in 0..<10 {
+            var frameDensities: [Double] = []
+            for (cellLeft, cellRight) in grid.subCellRanges(frame: f) {
+                let insetX = (cellRight - cellLeft) * 0.10
+                let insetY = (grid.rowTop - grid.rowBottom) * 0.15
+                let x0 = cellLeft + insetX, x1 = cellRight - insetX
+                let y0 = grid.rowBottom + insetY, y1 = grid.rowTop - insetY
+                var dark = 0, total = 0
+                let stepsX = 24, stepsY = 16
+                for ix in 0..<stepsX {
+                    for iy in 0..<stepsY {
+                        let x = x0 + (x1 - x0) * (Double(ix) + 0.5) / Double(stepsX)
+                        let y = y0 + (y1 - y0) * (Double(iy) + 0.5) / Double(stepsY)
+                        if Double(luminance(x: x, y: y)) < threshold { dark += 1 }
+                        total += 1
+                    }
+                }
+                frameDensities.append(total > 0 ? Double(dark) / Double(total) : 0)
+            }
+            result.append(frameDensities)
+        }
+        return result
     }
 }
 
@@ -285,6 +284,7 @@ struct CameraView: View {
                 }
                 .padding()
             }
+            .background(Color(uiColor: .systemBackground))
             .navigationTitle("カメラ")
             .sheet(isPresented: $showCamera) {
                 CameraPicker { picked in
@@ -343,7 +343,7 @@ struct CameraView: View {
             rawTextView
         }
         .padding()
-        .background(Color.blue.opacity(0.05))
+        .background(Color(uiColor: .secondarySystemBackground))
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
@@ -441,8 +441,20 @@ struct CameraView: View {
         }
     }
 
+    private var applyBlockReason: String? {
+        if editCells.allSatisfy({ $0 == nil }) {
+            return "空欄のままでは反映できません。セルを修正してください。"
+        }
+        return ScoreSheetParser.invalidReason(cells: editCells, frame: activeFrame)
+    }
+
     private var confirmationActions: some View {
         VStack(spacing: 10) {
+            if let applyBlockReason {
+                Text(applyBlockReason)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
             Button {
                 state.applyOCRFrame(frameIndex: activeFrame,
                                     cells: editCells,
@@ -457,6 +469,7 @@ struct CameraView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
+            .disabled(applyBlockReason != nil)
 
             Button {
                 state.selectedTab = 1
@@ -569,11 +582,28 @@ struct CameraView: View {
         isReading = true
         status = nil
         candidate = nil
-        VisionOCR.recognize(image: picked) { lines in
+        VisionOCR.recognize(image: picked) { tokens, lines in
             isReading = false
-            DebugLog.append("OCR_DEBUG", "lines=\(lines.count) text=\(lines.joined(separator: " | "))")
-            if let parsed = ScoreSheetParser.parse(lines: lines) {
-                candidate = parsed
+            DebugLog.append("OCR_DEBUG", "tokens=\(tokens.count) text=\(lines.joined(separator: " | "))")
+            // Pass 1: grid + digit candidates. Pass 2: add the
+            // printed spare/strike triangles from pixel density.
+            var parsed = ScoreSheetParser.parse(tokens: tokens)
+            if let grid = parsed?.grid,
+               let densities = TriangleSampler.densities(image: picked, grid: grid) {
+                DebugLog.append("LayoutAnalysis",
+                                "densities=" + densities.map {
+                                    $0.map { String(format: "%.2f", $0) }.joined(separator: "/")
+                                }.joined(separator: " "))
+                parsed = ScoreSheetParser.parse(tokens: tokens, densities: densities) ?? parsed
+            }
+            if let parsed {
+                DebugLog.append("SymbolRowAnalysis", parsed.debugSummary)
+                DebugLog.append("SpareSheetPipeline",
+                                "placed=\(parsed.placedCount) activeFrame=\(parsed.activeFrameIndex + 1)")
+                candidate = OCRCandidate(frames: parsed.frames,
+                                         rawText: lines.joined(separator: "\n"),
+                                         activeFrameIndex: parsed.activeFrameIndex,
+                                         tokenCount: parsed.placedCount)
                 activeFrame = parsed.activeFrameIndex
                 loadFrame(parsed.activeFrameIndex)
                 status = "候補を読み取りました。確認・修正してから反映してください。"
