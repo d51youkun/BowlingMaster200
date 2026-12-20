@@ -46,4 +46,16 @@ Apple Vision を使用する等）は [`ios/README.md`](ios/README.md) を参照
 - バージョン 1.0.1（build 2）、Bundle ID `com.d51youkun.bowlingmaster200`
 - ビルドは GitHub Actions（`.github/workflows/ios-build.yml`）で
   署名なし IPA を作り、Release `ios-v1.0.1` に公開します
-- Android 版はこのリポジトリの従来どおりです（iOS 作業では変更していません）
+
+## Android版
+
+統合仕様書 `docs/BowlingMaster200_SPEC.md`（v1.2）に従った Android 新規実装が
+`android/` にあります（Kotlin / Jetpack Compose、UI 日本語、ML Kit OCR）。
+仕様対応と差分は [`android/README.md`](android/README.md) を参照してください。
+
+- バージョン 1.0.0（versionCode 1）、package `com.d51youkun.bowlingmaster200`
+- APK: Release `android-v1.0.0`
+  https://github.com/d51youkun/BowlingMaster200/releases/download/android-v1.0.0/BowlingMaster200.apk
+  ミラー https://d.kuku.lu/c33adzmxv
+- ビルドは GitHub Actions（`.github/workflows/android-build.yml`）で
+  `android/` だけをビルドします（従来の `app/` はビルドしません）
