@@ -17,10 +17,11 @@ import java.util.UUID
 /** frames[0..8] は2セル、frames[9] は3セル。null = 未入力。 */
 typealias GameFrames = List<List<String?>>
 
-fun emptyFrames(): List<MutableList<String?>> =
-    (0 until 10).map { if (it == 9) mutableListOf(null, null, null) else mutableListOf(null, null) }
+fun emptyFrames(): MutableList<MutableList<String?>> =
+    (0 until 10).map { if (it == 9) mutableListOf(null, null, null) else mutableListOf(null, null) }.toMutableList()
 
-fun GameFrames.deepCopy(): List<MutableList<String?>> = map { it.toMutableList() }
+fun GameFrames.deepCopy(): MutableList<MutableList<String?>> =
+    map { it.toMutableList() }.toMutableList()
 
 /** 仕様7-3 Frameモデル */
 data class FrameRecord(
@@ -213,7 +214,7 @@ object Bowling {
     }
 
     /** 編集で違法になった同フレーム内セルを消す。 */
-    fun sanitized(input: GameFrames): List<MutableList<String?>> {
+    fun sanitized(input: GameFrames): MutableList<MutableList<String?>> {
         val frames = input.deepCopy()
         for (f in 0 until 10) {
             for (r in frames[f].indices) {
