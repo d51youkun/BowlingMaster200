@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 /// One throw. `symbol` is exactly what the score sheet shows:
 /// "X", "/", "G", "F", "-", or a digit "1"..."9" (there is no 0 button,
@@ -71,8 +72,9 @@ enum Bowling {
     static func allowedSymbols(frames: GameFrames, frame: Int, roll: Int) -> Set<String> {
         let freshRack: Set<String> = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "X", "G", "F", "-"]
         func remainingRack(standing: Int) -> Set<String> {
+            // Clearing a remaining rack is a spare "/", never "X"
+            // (e.g. F then 10 pins is F /, not F X).
             var s: Set<String> = ["G", "F", "-", "/"]
-            if standing == 10 { s.insert("X") }
             if standing > 1 {
                 for d in 1..<(standing) { s.insert(String(d)) }
             }
