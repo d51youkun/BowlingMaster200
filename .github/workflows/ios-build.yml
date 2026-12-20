@@ -1,0 +1,62 @@
+name: iOS build
+
+# Builds only the new SwiftUI iOS app under ios/. The Android
+# (Kotlin/Gradle) project is intentionally not built here.
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-build.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build unsigned IPA
+        run: bash ios/build_ipa.sh build
+
+      - name: Verify IPA contents
+        run: |
+          set -euo pipefail
+          cd ios/build
+          unzip -l BowlingMaster200.ipa
+          rm -rf verify && mkdir verify
+          unzip -q BowlingMaster200.ipa -d verify
+          APP="verify/Payload/BowlingMaster200.app"
+          test -x "$APP/BowlingMaster200"
+          test -f "$APP/AppIcon1024.png"
+          plutil -p "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist" | grep -x 'com.d51youkun.bowlingmaster200'
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" | grep -x '1.0.0'
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist" | grep -x '1'
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Info.plist" | grep -x 'BowlingMaster200'
+          file "$APP/BowlingMaster200"
+
+      - name: Publish release ios-v1.0.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          NOTES="BowlingMaster200 iOS版 1.0.0（build 1、未署名IPA）
+
+          統合仕様書 docs/BowlingMaster200_SPEC.md v1.2 に従ったiOS移植です。
+          ホーム／ゲーム（セル選択＋仕様どおりのキーパッド入力・履歴・詳細・削除）／
+          カメラ（Vision OCRによる1フレーム補助・確認画面・セル単位修正・残ピン確認）／
+          統計（AVG・High/Low・Strike%/Spare%/Open%）。
+
+          Android版のOpenCV＋ML Kit OCRコアはiOSでは使えないため、Apple Visionで代替しています。
+          実機未確認です。"
+          if gh release view ios-v1.0.0 >/dev/null 2>&1; then
+            gh release upload ios-v1.0.0 ios/build/BowlingMaster200.ipa --clobber
+            gh release edit ios-v1.0.0 --notes "$NOTES"
+          else
+            gh release create ios-v1.0.0 ios/build/BowlingMaster200.ipa \
+              --title "BowlingMaster200 iOS 1.0.0" --notes "$NOTES"
+          fi
