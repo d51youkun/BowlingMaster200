@@ -18,7 +18,7 @@ import java.util.UUID
 typealias GameFrames = List<List<String?>>
 
 fun emptyFrames(): MutableList<MutableList<String?>> =
-    (0 until 10).map { if (it == 9) mutableListOf(null, null, null) else mutableListOf(null, null) }.toMutableList()
+    (0 until 10).map { if (it == 9) mutableListOf<String?>(null, null, null) else mutableListOf<String?>(null, null) }.toMutableList()
 
 fun GameFrames.deepCopy(): MutableList<MutableList<String?>> =
     map { it.toMutableList() }.toMutableList()
