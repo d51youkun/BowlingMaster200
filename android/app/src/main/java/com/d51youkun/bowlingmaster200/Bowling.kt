@@ -80,9 +80,11 @@ object Bowling {
     /** そのセルに合法的に入力できる記号。 */
     fun allowedSymbols(frames: GameFrames, frame: Int, roll: Int): Set<String> {
         val freshRack = setOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "X", "G", "F", "-")
-        fun remainingRack(standing: Int): Set<String> {
+        fun remainingRack(standing: Int, allowStrike: Boolean = false): Set<String> {
             val s = mutableSetOf("G", "F", "-", "/")
-            if (standing == 10) s.add("X")
+            // 残り全部倒しは通常スペア「/」。X が合法なのは
+            // 10Fでストライク後の3投目（新しいラック扱い）だけ。
+            if (standing == 10 && allowStrike) s.add("X")
             if (standing > 1) for (d in 1 until standing) s.add(d.toString())
             return s
         }
@@ -102,7 +104,7 @@ object Bowling {
         if (firstSymbol != "X") return freshRack // スペア後の3投目
         val secondSymbol = frames[9][1] ?: return emptySet()
         val second = pins(frames, 9, 1) ?: return emptySet()
-        return if (secondSymbol == "X") freshRack else remainingRack(10 - second)
+        return if (secondSymbol == "X") freshRack else remainingRack(10 - second, allowStrike = true)
     }
 
     fun isComplete(frames: GameFrames): Boolean {
@@ -320,7 +322,11 @@ data class OcrCandidate(
 
 object ScoreSheetParser {
     fun parse(lines: List<String>, log: (String, String) -> Unit): OcrCandidate? {
-        val lineTokens = lines.map { tokens(normalize(it)) }
+        // ヘッダー/フッター（Tel/Fax・電話番号・住所・日付等）は候補から除外。
+        // 実機で「Tel/Fax」の文字を拾って 1F: F X という不正候補になった対策。
+        val bodyLines = lines.filterNot { isHeaderFooter(it) }
+        log("LayoutAnalysis", "headerFooterExcluded=${lines.size - bodyLines.size}")
+        val lineTokens = bodyLines.map { tokens(normalize(it)) }
         val symbolLines = lineTokens.filter { it.contains("X") || it.contains("/") || it.size >= 4 }
         val chosen = if (symbolLines.isEmpty()) lineTokens else symbolLines
         val allTokens = chosen.flatten()
@@ -352,11 +358,34 @@ object ScoreSheetParser {
             if (!hasEntry) { active = maxOf(0, f - 1); break }
         }
         log("SpareSheetPipeline", "placed=$placed activeFrame=${active + 1}")
-        return OcrCandidate(frames, lines.joinToString("\n"), active, placed)
+        return OcrCandidate(frames, bodyLines.joinToString("\n"), active, placed)
+    }
+
+    private fun isHeaderFooter(line: String): Boolean {
+        val s = line.uppercase()
+        val keywords = listOf(
+            "TEL", "FAX", "HTTP", "WWW", "@", "電話", "住所", "日付",
+            "〒", "株式会社", "ボウル", "BOWL", "LANE", "レーン",
+            "NAME", "名前", "DATE", "TIME", "時刻", "TOTAL", "合計",
+        )
+        if (keywords.any { s.contains(it) }) return true
+        // 電話番号・日付らしい並び（数字と - / の長い列）
+        if (Regex("""\d{2,4}[-/]\d{2,4}[-/]\d{2,4}""").containsMatchIn(s)) return true
+        if (Regex("""0\d{1,4}-\d{2,4}-\d{3,4}""").containsMatchIn(s)) return true
+        // 記号以外の英字が多い行は見出し・注釈とみなす
+        val letters = s.count { it in 'A'..'Z' && it !in "XGF" }
+        if (letters >= 3) return true
+        return false
     }
 
     private fun normalize(line: String): String {
         var s = line.uppercase()
+        // 実物シートの黒三角形: スペア=2投目欄の右向き三角形、
+        // ストライク=左右2つの三角形（蝶ネクタイ型）。
+        // OCRがグリフとして返した場合だけ読み替える（捏造しない）。
+        s = s.replace("◀▶", " X ").replace("▶◀", " X ")
+            .replace("><", " X ").replace("<>", " X ").replace("⋈", " X ")
+            .replace("▲", " / ").replace("△", " / ").replace("▶", " / ")
         val map = mapOf(
             "×" to "X", "✕" to "X", "✗" to "X", "Ｘ" to "X",
             "／" to "/", "Ｇ" to "G", "Ｆ" to "F",
