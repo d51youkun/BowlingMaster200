@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import UIKit
 
 @main
 struct BowlingMaster200App: App {
@@ -69,6 +70,9 @@ final class AppState: ObservableObject {
     /// to the game history directly (spec 13-2).
     func applyOCRFrame(frameIndex: Int, cells: [RollEntry?], pinsLeftMask: Int?) {
         guard (0..<10).contains(frameIndex) else { return }
+        // Pre-apply check (spec 10-4): impossible combinations
+        // (F then X, sum over 10, ...) are never applied.
+        guard ScoreSheetParser.invalidReason(cells: cells, frame: frameIndex) == nil else { return }
         var next = frames
         next[frameIndex] = cells
         frames = Bowling.sanitized(next)
@@ -97,5 +101,8 @@ struct ContentView: View {
                 .tabItem { Label("統計", systemImage: "chart.bar.fill") }
                 .tag(3)
         }
+        // Opaque background so tab transitions never show the
+        // previous tab bleeding through.
+        .background(Color(uiColor: .systemBackground))
     }
 }
