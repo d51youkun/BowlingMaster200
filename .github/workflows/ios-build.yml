@@ -22,12 +22,14 @@ jobs:
       - name: Run OCR parser unit tests
         run: |
           set -o pipefail
-          swiftc -parse-as-library \
+          if ! { swiftc -parse-as-library \
             ios/BowlingMaster200/Models.swift \
             ios/BowlingMaster200/OCRParser.swift \
             ios/Tests/OCRParserTests.swift \
-            -o /tmp/ocr-parser-tests
-          /tmp/ocr-parser-tests
+            -o /tmp/ocr-parser-tests && /tmp/ocr-parser-tests; } 2>&1 | tee /tmp/test.log; then
+            echo "::error title=ocr tests failed::$(tail -n 60 /tmp/test.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          fi
 
       - name: Build unsigned IPA
         run: |
